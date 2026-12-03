@@ -1,0 +1,7 @@
+# Install PyTorch first, matching your hardware (see docs/GUIDE.md):
+#   CPU only:     pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+#   NVIDIA GPU:   use the selector at https://pytorch.org/get-started/locally/
+# Then:
+#   pip install -r requirements.txt
+numpy
+beat-this
