@@ -88,7 +88,7 @@ MVSep names its downloads like this:
 20260730082437-c01cdb2216-song_all_in_ensemble_mt_11_drums-kick_[mvsep.com].mp3
 ```
 
-`Organize-Stems.ps1` (PowerShell, in the stems2reaper folder) shortens these to the stem name and sorts the drum and vocal parts into subfolders:
+`Organize-Stems.ps1` (PowerShell, in the stems2reaper folder) renames these to `<stem>_v<N>`, where N is the MVSep layout the song was split with, and sorts the drum and vocal parts into subfolders:
 
 ```
 powershell -ExecutionPolicy Bypass -File Organize-Stems.ps1 "D:\Songs\Artist - Song"
@@ -99,34 +99,47 @@ powershell -ExecutionPolicy Bypass -File Organize-Stems.ps1 "D:\Songs\Artist - S
 - **Preview.** Add `-WhatIf` to see what would happen without touching anything.
 - **Many songs.** Pass the parent folder with `-Recurse` to tidy every song folder at once.
 - **Re-runs.** The script is safe to run again: files that are already named and sorted are skipped.
-- **Your own files.** Files that don't look like MVSep downloads, such as the original song, are left alone.
+- **Your own files.** Files that aren't stems, such as the original song, are left alone.
+- **Older folders.** Unversioned names (`bass.mp3`, `drums/drums-kick.mp3`), song-slug prefixes (`numb_bass.mp3`) and the old `vocalslead.mp3`/`vocalsback.mp3` are brought to the same scheme.
+- **Log.** Every move is written to the pipeline; add `| Export-Csv rename-log.csv -NoTypeInformation` to keep a record you can undo from.
 
-The result:
+The version is detected from the stems in the folder:
+
+| Version | MVSep layout | Stems |
+|---|---|---|
+| v1 | simple | bass, drums, other, vocals, instrum |
+| v2 | 6 stems | + guitar, piano |
+| v3 | advanced | + drum parts (kick, snare, toms, cymbals, hh), lead and back vocals |
+| v4 | Ensemble All-In | + crash, ride, strings, wind, two lead vocal takes, back-instrum, other-no-vocals-bass-drums |
+
+Files that already carry `_v<N>` keep it, so a newer split of the same song can sit next to an older one; the analyzer and REAPER use the newest. When MVSep brings a new layout, add a rule to `$versionRules` in the script or pass `-Version 5`.
+
+The result for a v4 split:
 
 ```
 Artist - Song/
-  instrum.mp3
-  back-instrum.mp3
-  vocals.mp3
-  bass.mp3
-  drums.mp3
-  other-no-vocals-bass-drums.mp3
-  guitar.mp3
-  piano.mp3
-  strings.mp3
-  wind.mp3
+  instrum_v4.mp3
+  back-instrum_v4.mp3
+  vocals_v4.mp3
+  bass_v4.mp3
+  drums_v4.mp3
+  other-no-vocals-bass-drums_v4.mp3
+  guitar_v4.mp3
+  piano_v4.mp3
+  strings_v4.mp3
+  wind_v4.mp3
   drums/
-    drums-kick.mp3
-    drums-snare.mp3
-    drums-toms.mp3
-    drums-hh.mp3
-    drums-ride.mp3
-    drums-crash.mp3
-    drums-cymbals.mp3
+    drums-kick_v4.mp3
+    drums-snare_v4.mp3
+    drums-toms_v4.mp3
+    drums-hh_v4.mp3
+    drums-ride_v4.mp3
+    drums-crash_v4.mp3
+    drums-cymbals_v4.mp3
   vocals/
-    vocals-lead-v1.mp3
-    vocals-lead-v2.mp3
-    vocals-back.mp3
+    vocals-lead-v1_v4.mp3      (lead take 1 of a v4 split)
+    vocals-lead-v2_v4.mp3
+    vocals-back_v4.mp3
 ```
 
 If your stems come from elsewhere, name them like this by hand. The extension can be `.mp3`, `.flac` or `.wav`. Folder and file names may contain any characters, including spaces and non-Latin letters.
@@ -141,7 +154,13 @@ Open a terminal in the stems2reaper folder and run:
 python analyze.py "D:\Songs\Artist - Song"
 ```
 
-On Windows, don't end the path with a backslash: `\"` breaks the quotes. You can pass several song folders at once.
+On Windows, don't end the path with a backslash: `\"` breaks the quotes. You can pass several song folders at once, e.g. the whole library from PowerShell:
+
+```
+python analyze.py (Get-ChildItem "D:\Songs" -Directory).FullName
+```
+
+In a batch, a song that can't be analyzed (no instrumental, unsure tempo) is skipped and listed at the end; run it again on its own to answer the tempo question. A BPM in the folder name, like `Song (124 BPM)`, is used as `--bpm`.
 
 A typical summary looks like this:
 
@@ -164,7 +183,7 @@ stems2reaper 0.1.0
     0:23.3  Check: heavy stretch, up to 9% (bars 11-11) — tempo change or tracker error
     2:45.0  Free section, bars 75-95: no reliable beats, stretched as one piece (+0.1%)
     4:07.2  Free outro after bar 112: no reliable beats, kept at song tempo
-  -> analysis.lua
+  -> analysis.lua, analysis.json
 ```
 
 The lines worth reading:
@@ -191,7 +210,7 @@ Re-running is cheap: the beats are cached in `analysis.beats`, so trying another
 ## 5. Build the REAPER project
 
 1. Open REAPER with a new, empty project.
-2. The first time only: go to **Actions → Show action list → New action → Load ReaScript…** and pick `build_project.lua` from the stems2reaper folder. It stays in the action list; you can also add it to a toolbar (right-click the toolbar → **Customize toolbar…** → **Add…**).
+2. The first time only: go to **Actions → Show action list → New action → Load ReaScript…** and pick `[alver.cc] Build project.lua` from the stems2reaper folder. It stays in the action list as `Script: [alver.cc] Build project.lua` (type `alver.cc` in the filter to find it); you can also add it to a toolbar (right-click the toolbar → **Customize toolbar…** → **Add…**).
 3. Run the action and select `analysis.lua` in the song folder.
 
 You get:

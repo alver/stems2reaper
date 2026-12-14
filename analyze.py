@@ -1,28 +1,36 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-analyze.py — analyzes a song folder separated by MVSep, for build_project.lua.
+analyze.py — analyzes a song folder separated by MVSep, for [alver.cc] Build project.lua.
 
 Steps:
   1. Finds beats and downbeats (Beat This!) in the instrumental and refines
      them using kick/snare attacks.
   2. Computes an integer BPM; asks in the console when unsure.
   3. Builds the warp map: beat (or bar) -> position on the grid.
-  4. Writes analysis.lua for build_project.lua (REAPER adds the click itself
-     via Click Source).
+  4. Writes analysis.lua for [alver.cc] Build project.lua (REAPER adds the click itself
+     via Click Source) and the same data as analysis.json.
+
+Stems are named <stem>_v<N>.<ext> by Organize-Stems.ps1; the newest version
+in the folder is used. Unversioned names (drums/drums-kick.mp3) still work.
+A BPM in the folder name, "Song (124 BPM)", is used like --bpm.
 
 The stems are only read; nothing is converted or written next to them except
-analysis.lua and the beat cache.
+analysis.lua, analysis.json and the beat cache.
 
 Examples:
   python analyze.py "D:\\Songs\\Artist - Song"
+  python analyze.py "D:\\Songs\\all"\\*        (every song; one failing song doesn't stop the rest)
   python analyze.py "D:\\Songs\\Artist - Song" --bpm 108 --grid bar
   python analyze.py "D:\\Songs\\Artist - Song" --retrack        (run Beat This! again)
   python analyze.py "D:\\Songs\\Artist - Song" --beats fixed.beats  (beats from Sonic Visualiser)
 """
 
 import argparse
+import json
 import math
+import re
+import shutil
 import subprocess
 import sys
 import time
@@ -44,6 +52,13 @@ STRETCH_BIAS = 0.05     # between n and n+1 beats, lean towards n+1: stretching 
 OUTLIER = 0.25          # a beat this far (share of a beat) off the line through its neighbours is dropped
 MIN_FLAG_S = 0.035      # don't flag a stretch that moves the audio by less than this
 OUT_FILE = "analysis.lua"
+JSON_FILE = "analysis.json"
+VERSIONED = re.compile(r"^(.*?)(?:_v(\d+))?$")    # "drums-kick_v4" -> ("drums-kick", "4")
+FOLDER_BPM = re.compile(r"\((\d{2,3}) ?BPM\)", re.I)
+
+
+class SkipSong(Exception):
+    """This song can't be analyzed now; the others go on."""
 
 
 def log(msg=""):
@@ -53,11 +68,17 @@ def log(msg=""):
 # ---------------------------------------------------------------- files, audio
 
 def find_stem(folder, rel):
-    for ext in AUDIO_EXTS:
-        p = folder / (rel + ext)
-        if p.exists():
-            return p
-    return None
+    """<rel>_v<N> with the highest N, else plain <rel>; lossless first."""
+    d, name = (folder / rel).parent, Path(rel).name
+    if not d.is_dir():
+        return None
+    cands = []
+    for p in d.iterdir():
+        ext = p.suffix.lower()
+        m = VERSIONED.match(p.stem)
+        if ext in AUDIO_EXTS and m[1] == name:
+            cands.append((-int(m[2] or 0), AUDIO_EXTS.index(ext), p.name, p))
+    return min(cands)[-1] if cands else None
 
 
 def decode(path, sr=SR):
@@ -382,10 +403,10 @@ def mmss(x):
     return f"{int(x // 60)}:{x % 60:04.1f}"
 
 
-def decide_bpm(args, bpm_raw, lt, consistency):
+def decide_bpm(args, forced, bpm_raw, lt, consistency):
     sugg = int(round(bpm_raw))
-    if args.bpm:
-        return args.bpm
+    if forced:
+        return forced
     lo, hi = (np.percentile(lt[:, 1], [5, 95]) if len(lt) else (bpm_raw, bpm_raw))
     issues = []
     if not 70 <= bpm_raw <= 200:
@@ -404,11 +425,16 @@ def decide_bpm(args, bpm_raw, lt, consistency):
     log("  Not sure about the tempo:")
     for s in issues:
         log(f"   - {s}")
+    unsure = SkipSong(f"unsure tempo (detected {bpm_raw:.2f}): re-run with --bpm N "
+                      "or from a console to answer the question")
     if not sys.stdin.isatty():
-        sys.exit(f"  Re-run with --bpm N (detected {bpm_raw:.2f}).")
+        raise unsure
     opts = f"{sugg}, x2 = {round(bpm_raw * 2)}, /2 = {round(bpm_raw / 2)}"
     while True:
-        ans = input(f"  BPM? [Enter = {sugg}; options: {opts}; q = quit] ").strip()
+        try:        # some terminals claim a tty but give no input
+            ans = input(f"  BPM? [Enter = {sugg}; options: {opts}; q = quit] ").strip()
+        except EOFError:
+            raise unsure from None
         if ans.lower() == "q":
             sys.exit(1)
         if not ans:
@@ -480,14 +506,20 @@ def write_lua(path, d):
     Path(path).write_text("\n".join(L) + "\n", encoding="utf-8")
 
 
+def write_json(path, d):
+    Path(path).write_text(json.dumps(d, ensure_ascii=False, indent=1, default=float) + "\n",
+                          encoding="utf-8")
+
+
 # ---------------------------------------------------------------- main flow
 
 def analyze(folder, args):
     log(f"\n=== {folder.name}")
     src = next((p for p in (find_stem(folder, r) for r in TRACK_SOURCES) if p), None)
     if not src:
-        log("  No instrum/back-instrum/drums found — skipping.")
-        return
+        raise SkipSong("no instrum/back-instrum/drums stem")
+    m = FOLDER_BPM.search(folder.name)
+    forced_bpm = args.bpm or (int(m[1]) if m else None)
     sig = decode(src)
     src_len = len(sig) / SR
     check_lengths(folder, duration(src) or src_len)   # same measure for every file
@@ -503,8 +535,7 @@ def analyze(folder, args):
         beats, downs = run_beat_this(sig, SR, args.model)
         write_beats(cache, beats, downs)
     if len(beats) < 16:
-        log("  Too few beats — skipping.")
-        return
+        raise SkipSong("too few beats")
 
     beats = np.sort(beats)
     is_db = np.array([len(downs) > 0 and np.abs(downs - b).min() < 0.06 for b in beats])
@@ -547,7 +578,9 @@ def analyze(folder, args):
     log(f"  Meter from tracker: {bpb} beats per bar "
         f"(downbeat consistency {consistency * 100:.0f}%)")
 
-    bpm = decide_bpm(args, bpm_raw, lt, consistency)
+    if forced_bpm and not args.bpm:
+        log(f"  BPM {forced_bpm} from the folder name")
+    bpm = decide_bpm(args, forced_bpm, bpm_raw, lt, consistency)
     mult = min((0.5, 1.0, 2.0), key=lambda m: abs(math.log(bpm / (bpm_raw * m))))
     meter = args.meter or (bpb if mult == 1.0 else 4)
     T = 60.0 / bpm
@@ -642,14 +675,16 @@ def analyze(folder, args):
     last = int(idx[-1])
     end_proj = g[last] + (src_len - t[last]) * edge_ratio
 
-    write_lua(folder / OUT_FILE, {
+    result = {
         "song": folder.name, "grid": args.grid,
         "bpm": bpm, "beats_per_bar": meter, "anchor_bar": anchor_bar,
         "bpm_detected": bpm_raw, "anchor_time": anchor_time, "item_pos": item_pos,
         "edge_ratio": edge_ratio,
         "markers": [(g[i], t[i]) for i in idx],
         "flags": flags,
-    })
+    }
+    write_lua(folder / OUT_FILE, result)
+    write_json(folder / JSON_FILE, result)
     log(f"  Grid: {'beats' if args.grid == 'beat' else 'bars'}, markers: {len(idx)}, "
         f"glitches removed: {len(removed)}, max deviation {max_dev_seen * 100:.1f}%")
     log(f"  First downbeat -> bar {anchor_bar}; song ends at bar {bar(end_proj)}")
@@ -657,7 +692,7 @@ def analyze(folder, args):
     log(f"  Spots to check: {n_check}, notes: {len(flags) - n_check}")
     for x, txt, kind in flags:
         log(f"    {mmss(x)}  {txt}")
-    log(f"  -> {OUT_FILE}")
+    log(f"  -> {OUT_FILE}, {JSON_FILE}")
 
 
 def main():
@@ -687,12 +722,27 @@ def main():
                          "(double-time tracker bursts and --free ranges still are)")
     args = ap.parse_args()
     log(f"stems2reaper {VERSION}")
+    if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+        sys.exit("ffmpeg/ffprobe not found on PATH (see docs/GUIDE.md).")
+    done, skipped = 0, []
     for f in args.folders:
         folder = Path(f.strip().strip('"'))
         if not folder.is_dir():
             log(f"No such folder: {folder}")
             continue
-        analyze(folder, args)
+        try:
+            analyze(folder, args)
+            done += 1
+        except SkipSong as e:
+            log(f"  Skipped: {e}")
+            skipped.append((folder.name, str(e)))
+        except Exception as e:      # a broken file or an odd song must not stop a batch
+            log(f"  FAILED: {e!r}")
+            skipped.append((folder.name, f"error: {e!r}"))
+    if len(args.folders) > 1:
+        log(f"\nAnalyzed {done}, skipped {len(skipped)}")
+        for name, why in skipped:
+            log(f"  {name}: {why}")
 
 
 if __name__ == "__main__":

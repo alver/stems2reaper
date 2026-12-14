@@ -14,22 +14,24 @@
 ## Organizing MVSep downloads (`Organize-Stems.ps1`)
 
 ```
-powershell -ExecutionPolicy Bypass -File Organize-Stems.ps1 [-Path] <folder>... [-Stem drums,vocals] [-Recurse] [-WhatIf]
+powershell -ExecutionPolicy Bypass -File Organize-Stems.ps1 [-Path] <folder>... [-Stem drums,vocals] [-Recurse] [-Version N] [-WhatIf]
 ```
 
-The script works in two passes, and each skips what is already done, so it can be re-run at any stage.
+Every stem becomes `<stem>_v<N>.<ext>`, with parts named `<stem>-…` in a subfolder named after the stem: `drums-kick_v4.mp3` in `drums/`, `vocals-back_v4.mp3` in `vocals/`. The full mixes `drums_v4.mp3` and `vocals_v4.mp3` stay in the song folder, and so does `other-no-vocals-bass-drums_v4.mp3`. Files already in place are skipped, so the script can be re-run at any stage.
 
-1. **Rename.** MVSep downloads are shortened to the stem name: `…_all_in_ensemble_mt_11_drums-kick_[mvsep.com].mp3` becomes `drums-kick.mp3`. Only files that end with `_[mvsep.com]` or start with a `<timestamp>-<hash>-` prefix are touched. If two downloads would get the same short name, the second keeps part of its model name, e.g. `guitar-model_mt_7_guitar.mp3`.
-2. **Sort.** Files named `<stem>-…` go into a subfolder named after the stem: `drums-kick.mp3` into `drums/`, `vocals-back.mp3` into `vocals/`. The full mixes `drums.mp3` and `vocals.mp3` stay where they are, and so does `other-no-vocals-bass-drums.mp3`.
+- **Recognized names.** MVSep downloads (ending in `_[mvsep.com]` or starting with a `<timestamp>-<hash>-` prefix: the stem is the last `_` block), and known stem names, optionally behind one `slug_` prefix (`numb_drums-kick.mp3`). Anything else is left alone.
+- **Version.** Detected from the stems without a version yet (see the table in the [guide](GUIDE.md#3-tidy-up-the-file-names)). Stems that already have one keep it.
+- **Collisions.** A file whose new name is taken is skipped with a warning.
 
 | Option | Default | Meaning |
 |---|---|---|
 | `-Path` | current folder | Song folder(s) to process. |
 | `-Stem` | `drums, vocals` | Stem prefixes to sort into subfolders. |
 | `-Recurse` | off | Also process subfolders, e.g. pass the folder that holds all your songs. |
+| `-Version` | detected | Force the layout version, e.g. for a new MVSep layout the script doesn't know yet. |
 | `-WhatIf` | off | Show what would be renamed and moved, change nothing. |
 
-Only audio files are considered; REAPER peak files, projects and anything else are left alone. Full help: `Get-Help .\Organize-Stems.ps1 -Full`.
+Every move is written to the pipeline as `From`, `To`: `… | Export-Csv rename-log.csv -NoTypeInformation`. Only audio files are considered; REAPER peak files, projects and anything else are left alone. Full help: `Get-Help .\Organize-Stems.ps1 -Full`. Self-check: `tests\Organize-Stems.Tests.ps1`.
 
 ---
 
@@ -38,7 +40,8 @@ Only audio files are considered; REAPER peak files, projects and anything else a
 | Path | What it is |
 |---|---|
 | `analysis.beats` | Beat-tracker cache: `time<TAB>beat number` per line, where 1 marks a downbeat. Compatible with Sonic Visualiser. Reused on later runs unless you pass `--retrack`. |
-| `analysis.lua` | Tempo, meter, warp map and flags for `build_project.lua`. Generated; don't edit it by hand. |
+| `analysis.lua` | Tempo, meter, warp map and flags for `[alver.cc] Build project.lua`. Generated; don't edit it by hand. |
+| `analysis.json` | The same data as JSON, for other tools. |
 
 The stems themselves are only read, never modified or copied. REAPER plays the original files.
 
@@ -92,18 +95,18 @@ Re-running with different `--bpm`, `--grid` and similar options is fast because 
 
 ## Track layout
 
-The layout is the `LAYOUT` table at the top of `build_project.lua`. Each entry is a path relative to the song folder (no extension), a short track name, and an optional `mute = true`.
+The layout is the `LAYOUT` table at the top of `[alver.cc] Build project.lua`. Each entry is a stem path relative to the song folder (no version, no extension), a short track name, and optional `mute = true` or `fallback = true`.
 
 | Folder | Tracks |
 |---|---|
 | *(top)* | Click |
-| DRUMS | Kick, Snare, Toms, HH, Ride, Crash, Cym |
+| DRUMS | Kick, Snare, Toms, HH, Ride, Crash, Cym; or Drums when there are no drum parts (v1, v2) |
 | *(none)* | Bass |
-| MUSIC | Gtr, Keys, Str, Wind |
-| VOX | Lead 1, Lead 2 *(muted)*, BV |
-| REF *(collapsed)* | Drums Σ, Other Σ, Vox Σ, Instr Σ, Instr+BV Σ *(all muted: these are sums)* |
+| MUSIC | Gtr, Keys, Str, Wind, Other (v1–v3) |
+| VOX | Lead 1, Lead 2 *(muted)* (v4) or Lead (v3), BV; or Vox when there are no vocal parts (v1, v2) |
+| REF *(collapsed)* | Drums Σ, Other Σ, Vox Σ, Instr Σ, Instr+BV Σ *(all muted: these are sums)*, then every other audio file, muted |
 
-For each stem the script looks for `<path>.wav`, then `.flac`, then `.mp3`, and uses the first one found.
+The script lists the audio files in the song folder and its subfolders. Only the newest version (`_v<N>`) is laid out; unversioned names count as version 0. For the same stem, `.wav` beats `.flac` beats `.mp3`. Each layout has only some of the stems, and missing ones are skipped. Whatever no entry takes (your original track, an older split, a stem MVSep adds later) goes into REF, muted, and is listed in the closing message. Add it to `LAYOUT` to give it a proper place.
 
 ---
 
@@ -154,7 +157,7 @@ It always says what it is doing. "Loading Beat This!" can take a minute: PyTorch
 **Stem length warning**
 One stem differs in length from the instrumental. It may not line up with the others after warping; re-download it from MVSep.
 
-**`build_project.lua` can't read `analysis.lua`**
+**`[alver.cc] Build project.lua` can't read `analysis.lua`**
 The error dialog shows the reason. Non-ASCII paths (for example, Cyrillic) are known to work. If you hit a path problem anyway, please open an issue.
 
 ---

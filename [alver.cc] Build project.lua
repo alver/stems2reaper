@@ -1,4 +1,4 @@
--- build_project.lua
+-- [alver.cc] Build project.lua
 -- Lays out MVSep stems in the current REAPER project, sets the tempo,
 -- aligns all stems to the grid with one shared set of stretch markers and
 -- adds a Click Source track (REAPER's metronome, follows the project tempo).
@@ -8,8 +8,15 @@
 -- Everything is a single undo step.
 
 ----------------------------------------------------------------------------
--- Layout. Paths are relative to the song folder, without extension.
--- Looks for <path>.wav, then .flac, then .mp3, and uses the first one found.
+-- Layout. Stems are relative to the song folder, without version and
+-- extension: "drums/drums-kick" is drums/drums-kick_v4.mp3 (Organize-Stems.ps1
+-- names) or an unversioned drums/drums-kick.mp3. When the folder holds
+-- several MVSep versions, only the newest is laid out; wav > flac > mp3.
+-- Each MVSep layout has a subset of these stems; missing ones are skipped.
+-- fallback: used only when nothing else in its group was found (v1/v2
+--           splits have no drum or vocal parts, so the full stem plays).
+-- rest:     every audio file no entry took (your original track, older
+--           versions, stems MVSep adds in future) goes here, muted.
 ----------------------------------------------------------------------------
 local LAYOUT = {
   { folder = "DRUMS", color = {196, 92, 62}, tracks = {
@@ -20,6 +27,7 @@ local LAYOUT = {
       {"drums/drums-ride",    "Ride"},
       {"drums/drums-crash",   "Crash"},
       {"drums/drums-cymbals", "Cym"},
+      {"drums",               "Drums", fallback = true},
   }},
   { color = {70, 110, 200}, tracks = {
       {"bass", "Bass"},
@@ -29,13 +37,16 @@ local LAYOUT = {
       {"piano",   "Keys"},
       {"strings", "Str"},
       {"wind",    "Wind"},
+      {"other",   "Other"},          -- v1-v3: everything not split out
   }},
   { folder = "VOX", color = {200, 160, 60}, tracks = {
       {"vocals/vocals-lead-v1", "Lead 1"},
       {"vocals/vocals-lead-v2", "Lead 2", mute = true},
+      {"vocals/vocals-lead",    "Lead"},          -- v3
       {"vocals/vocals-back",    "BV"},
+      {"vocals",                "Vox", fallback = true},
   }},
-  { folder = "REF", color = {125, 125, 125}, collapse = true, tracks = {
+  { folder = "REF", color = {125, 125, 125}, collapse = true, rest = true, tracks = {
       {"drums",                      "Drums Σ",    mute = true},
       {"other-no-vocals-bass-drums", "Other Σ",    mute = true},
       {"vocals",                     "Vox Σ",      mute = true},
@@ -43,6 +54,7 @@ local LAYOUT = {
       {"back-instrum",               "Instr+BV Σ", mute = true},
   }},
 }
+local AUDIO = { wav = 1, flac = 2, mp3 = 3 }   -- preference order
 local CLICK = { name = "Click", color = {230, 60, 60} }
 local FLAG_COLOR  = { check = {255, 40, 40}, info = {255, 165, 0} }
 local START_COLOR = {40, 120, 255}
@@ -53,21 +65,50 @@ local function native(rgb)
   return reaper.ColorToNative(rgb[1], rgb[2], rgb[3]) | 0x1000000
 end
 
-local function file_exists(p)
-  return reaper.file_exists(p)
-end
-
 local SEP = "\\"
 
 local function join(dir, rel)
   return dir .. SEP .. rel:gsub("/", SEP)
 end
 
-local function find_media(dir, rel)
-  for _, ext in ipairs({".wav", ".flac", ".mp3"}) do
-    local p = join(dir, rel .. ext)
-    if file_exists(p) then return p end
+local function list(path, enum)
+  enum(path, -1)                          -- re-read: files may have just been renamed
+  local out, i = {}, 0
+  while true do
+    local name = enum(path, i)
+    if not name then return out end
+    out[#out + 1] = name
+    i = i + 1
   end
+end
+
+-- Audio in the song folder and its subfolders. Returns the newest version's
+-- stems by key ("drums/drums-kick"), the other files, and that version.
+local function scan(dir)
+  local files, top = {}, 0
+  local function add(sub, name)
+    local base, ext = name:match("^(.+)%.([^.]+)$")
+    local rank = ext and AUDIO[ext:lower()]
+    if not rank then return end
+    local key, ver = base:match("^(.-)_v(%d+)$")
+    key, ver = key or base, tonumber(ver) or 0
+    files[#files + 1] = { key = sub and (sub .. "/" .. key) or key, ver = ver, rank = rank,
+                          path = join(dir, sub and (sub .. "/" .. name) or name) }
+    top = math.max(top, ver)
+  end
+  for _, f in ipairs(list(dir, reaper.EnumerateFiles)) do add(nil, f) end
+  for _, d in ipairs(list(dir, reaper.EnumerateSubdirectories)) do
+    for _, f in ipairs(list(join(dir, d), reaper.EnumerateFiles)) do add(d, f) end
+  end
+  local stems, rest = {}, {}
+  for _, f in ipairs(files) do
+    if f.ver < top then
+      rest[#rest + 1] = f
+    elseif not stems[f.key] or f.rank < stems[f.key].rank then
+      stems[f.key] = f                    -- same stem as wav and mp3: the wav wins
+    end
+  end
+  return stems, rest, top
 end
 
 local function new_track(name, rgb)
@@ -180,13 +221,28 @@ local function main()
   reaper.SetTempoTimeSigMarker(0, -1, 0, -1, -1, A.bpm, A.beats_per_bar, 4, false)
   reaper.UpdateTimeline()
 
-  local n_tracks, missing, song_end = 0, {}, 0
+  local stems, rest, top = scan(dir)
+  local used, extra = {}, {}
+  local n_tracks, song_end = 0, 0
   for _, group in ipairs(LAYOUT) do
     local found = {}
     for _, t in ipairs(group.tracks) do
-      local p = find_media(dir, t[1])
-      if p then found[#found + 1] = {p = p, name = t[2], mute = t.mute}
-      else missing[#missing + 1] = t[1] end
+      local s = stems[t[1]]
+      if s and not used[t[1]] and not (t.fallback and #found > 0) then
+        found[#found + 1] = {p = s.path, name = t[2], mute = t.mute}
+        used[t[1]] = true
+      end
+    end
+    if group.rest then
+      for key, s in pairs(stems) do
+        if not used[key] then rest[#rest + 1] = s end
+      end
+      table.sort(rest, function(a, b) return a.path < b.path end)
+      for _, s in ipairs(rest) do
+        local name = s.path:match("([^\\/]+)%.[^.]+$")
+        found[#found + 1] = {p = s.path, name = name, mute = true}
+        extra[#extra + 1] = name
+      end
     end
     if #found > 0 then
       local parent
@@ -230,17 +286,18 @@ local function main()
   reaper.Undo_EndBlock("Stems: " .. (A.song or "song"), -1)
 
   local msg = string.format(
-    "%s\n\nBPM: %d (detected %.2f), %d/4\nGrid: %s, stretch markers: %d\n" ..
+    "%s\n\nStems: %s\nBPM: %d (detected %.2f), %d/4\nGrid: %s, stretch markers: %d\n" ..
     "Stem tracks: %d\nFirst downbeat: bar %d\nSpots to check: %d (red markers)\n" ..
     "Notes: %d (orange markers)",
-    A.song or "", A.bpm, A.bpm_detected or 0, A.beats_per_bar,
+    A.song or "", top > 0 and ("MVSep v" .. top) or "unversioned names",
+    A.bpm, A.bpm_detected or 0, A.beats_per_bar,
     A.grid == "bar" and "bars" or "beats", #A.markers,
     n_tracks, A.anchor_bar, n_check, #(A.flags or {}) - n_check)
   if not click_ok then
     msg = msg .. "\n\nCould not insert Click Source — add it manually on the Click track."
   end
-  if #missing > 0 then
-    msg = msg .. "\n\nNot found (skipped):\n" .. table.concat(missing, "\n")
+  if #extra > 0 then
+    msg = msg .. "\n\nOther audio, muted in REF:\n" .. table.concat(extra, "\n")
   end
   reaper.ShowMessageBox(msg, "Stems", 0)
 end

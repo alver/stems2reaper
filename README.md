@@ -30,7 +30,7 @@ Nothing is rendered: everything is non-destructive and undoable in one step.
 
 ## How it works, in one paragraph
 
-A Python script (`analyze.py`) finds beats and downbeats with the [Beat This!](https://github.com/CPJKU/beat_this) neural beat tracker. It refines them against the kick and snare stems and decides the tempo. Then it computes where every beat should land on a constant-tempo grid and writes the result to `analysis.lua` in the song folder. A ReaScript (`build_project.lua`) reads that file in REAPER and builds the project. A small PowerShell script (`Organize-Stems.ps1`) tidies up MVSep's file names beforehand. The details are in [docs/REFERENCE.md](docs/REFERENCE.md#how-it-works).
+A Python script (`analyze.py`) finds beats and downbeats with the [Beat This!](https://github.com/CPJKU/beat_this) neural beat tracker. It refines them against the kick and snare stems and decides the tempo. Then it computes where every beat should land on a constant-tempo grid and writes the result to `analysis.lua` in the song folder. A ReaScript (`[alver.cc] Build project.lua`) reads that file in REAPER and builds the project. A small PowerShell script (`Organize-Stems.ps1`) tidies up MVSep's file names beforehand. The details are in [docs/REFERENCE.md](docs/REFERENCE.md#how-it-works).
 
 ## Quick start
 
@@ -48,12 +48,12 @@ powershell -ExecutionPolicy Bypass -File Organize-Stems.ps1 "D:\Songs\Artist - S
 python analyze.py "D:\Songs\Artist - Song"
 ```
 
-The first command shortens MVSep's long file names and sorts drum and vocal parts into subfolders; the second analyzes the song.
+The first command renames the stems to `<stem>_v<N>` (N = which MVSep layout, from the simple 4-stem split to Ensemble All-In) and sorts drum and vocal parts into subfolders; it also brings older folders to the same scheme. The second analyzes the song.
 
 Then in REAPER:
 
 1. Open a new project.
-2. Go to **Actions → Show action list → New action → Load ReaScript…** and pick `build_project.lua`.
+2. Go to **Actions → Show action list → New action → Load ReaScript…** and pick `[alver.cc] Build project.lua`. Later, type `alver.cc` in the action list filter to find it.
 3. Run it and select `analysis.lua` in the song folder.
 
 ## Documentation
