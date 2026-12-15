@@ -31,7 +31,7 @@ Every stem becomes `<stem>_v<N>.<ext>`, with parts named `<stem>-…` in a subfo
 | `-Version` | detected | Force the layout version, e.g. for a new MVSep layout the script doesn't know yet. |
 | `-WhatIf` | off | Show what would be renamed and moved, change nothing. |
 
-Every move is written to the pipeline as `From`, `To`: `… | Export-Csv rename-log.csv -NoTypeInformation`. Only audio files are considered; REAPER peak files, projects and anything else are left alone. Full help: `Get-Help .\Organize-Stems.ps1 -Full`. Self-check: `tests\Organize-Stems.Tests.ps1`.
+Every move is written to the pipeline as `From`, `To`: `… | Export-Csv rename-log.csv -NoTypeInformation`. Only audio files are considered; REAPER peak files, projects and anything else are left alone. The analyzer and the REAPER script read only `.wav`, `.flac` and `.mp3`, so convert stems in other formats first. Full help: `Get-Help .\Organize-Stems.ps1 -Full`. Self-check: `tests\Organize-Stems.Tests.ps1`.
 
 ---
 
@@ -63,7 +63,7 @@ The stems themselves are only read, never modified or copied. REAPER plays the o
 | `--free FROM-TO` | — | Treat this part of the original as a free section, e.g. `--free 2:44-3:26` (mm:ss or seconds). Repeatable. |
 | `--no-auto-free` | off | Don't turn long runs without kick/snare into free sections. Double-time tracker bursts and `--free` ranges still become free sections. |
 
-Re-running with different `--bpm`, `--grid` and similar options is fast because the beats are cached.
+Re-running with different `--bpm`, `--grid` and similar options is fast because the beats are cached. Self-check of the stem lookup: `python tests/test_analyze.py`.
 
 ---
 
@@ -104,9 +104,9 @@ The layout is the `LAYOUT` table at the top of `[alver.cc] Build project.lua`. E
 | *(none)* | Bass |
 | MUSIC | Gtr, Keys, Str, Wind, Other (v1–v3) |
 | VOX | Lead 1, Lead 2 *(muted)* (v4) or Lead (v3), BV; or Vox when there are no vocal parts (v1, v2) |
-| REF *(collapsed)* | Drums Σ, Other Σ, Vox Σ, Instr Σ, Instr+BV Σ *(all muted: these are sums)*, then every other audio file, muted |
+| REF *(collapsed)* | Drums Σ, Other Σ, Vox Σ, Instr Σ, Instr+BV Σ *(all muted: these are sums)*, then every other `.wav`, `.flac` or `.mp3` file, muted |
 
-The script lists the audio files in the song folder and its subfolders. Only the newest version (`_v<N>`) is laid out; unversioned names count as version 0. For the same stem, `.wav` beats `.flac` beats `.mp3`. Each layout has only some of the stems, and missing ones are skipped. Whatever no entry takes (your original track, an older split, a stem MVSep adds later) goes into REF, muted, and is listed in the closing message. Add it to `LAYOUT` to give it a proper place.
+The script lists the `.wav`, `.flac` and `.mp3` files in the song folder and its subfolders. Only the newest version (`_v<N>`) is laid out; unversioned names count as version 0. For the same stem, `.wav` beats `.flac` beats `.mp3`. Each layout has only some of the stems, and missing ones are skipped. Whatever no entry takes (your original track, an older split, a stem MVSep adds later) goes into REF, muted, and is listed in the closing message. Add it to `LAYOUT` to give it a proper place.
 
 ---
 
@@ -121,8 +121,8 @@ The click is REAPER's own **Click Source**, inserted with the action *Insert cli
 
 ## Troubleshooting
 
-**"Re-run with --bpm N"**
-The script was run non-interactively and was unsure about the tempo. Re-run it with `--bpm`.
+**"Skipped: unsure tempo (detected …): re-run with --bpm N"**
+The script was unsure about the tempo and had no console to ask in. Re-run it with `--bpm`, or from a terminal to answer the question.
 
 **The first downbeat landed on bar 3 or later**
 The intro before the first downbeat (pickup plus leading silence) doesn't fit into the count-in bar. This is expected, and the summary reports it.

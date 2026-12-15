@@ -160,7 +160,7 @@ On Windows, don't end the path with a backslash: `\"` breaks the quotes. You can
 python analyze.py (Get-ChildItem "D:\Songs" -Directory).FullName
 ```
 
-In a batch, a song that can't be analyzed (no instrumental, unsure tempo) is skipped and listed at the end; run it again on its own to answer the tempo question. A BPM in the folder name, like `Song (124 BPM)`, is used as `--bpm`.
+In a batch, a song that can't be analyzed (no instrumental, too few beats) is skipped and listed at the end. A song with an unsure tempo stops the batch and asks you (see below); without a console to ask in, it is skipped too. A BPM in the folder name, like `Song (124 BPM)`, is used as `--bpm`.
 
 A typical summary looks like this:
 
