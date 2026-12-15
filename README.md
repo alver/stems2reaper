@@ -2,7 +2,7 @@
 
 Turn a song split into stems by [MVSep](https://mvsep.com) into a REAPER project that is ready to rehearse with: every stem on its own named track, a whole-number tempo, everything aligned to the grid, and a click.
 
-<!-- TODO: add a screenshot of a built project: docs/img/reaper-project.png -->
+![A built REAPER project: Click track, then DRUMS, Bass, MUSIC, VOX and REF folders, with check markers on the timeline](docs/img/reaper-project.png)
 
 ## Why
 
@@ -25,6 +25,8 @@ That takes an evening per song. stems2reaper does it in a minute and shows you t
 - **Free sections.** Breakdowns with no kick or snare are stretched as one piece instead of beat by beat, so the music comes back in on the bar line.
 - **Click.** A REAPER Click Source track that follows the project tempo, using your metronome sounds.
 - **Markers.** Red markers on the spots worth a listen, orange markers for notes.
+
+![Close-up: the same stretch markers on every stem, each beat landing on the grid in line with the click](docs/img/stretch-markers.png)
 
 Nothing is rendered: everything is non-destructive and undoable in one step.
 
